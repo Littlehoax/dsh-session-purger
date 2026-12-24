@@ -22,7 +22,7 @@ DSH 的会话菜单里只有“归档”。归档只是把对话从侧边栏藏�
   - **删到末尾**：选中一轮，它和之后的所有轮次都删掉（回到那一轮之前的状态）。
   - **删除中间一段**：选中起始和结束两轮，只删这一段，后面的对话接上继续。
 
-  片段删除会把这条对话的记录就地重写：事件序号重新连续，引用关系（压缩摘要覆盖的范围、工具调用改写、开发者消息引用的请求头）会跟着重映射。如果选中的片段已经被压缩摘要覆盖、无法安全重写，插件会拒绝并说明原因，不会删坏记录。
+  片段删除会把这条对话的记录就地重写：事件序号重新连续，保留下来的轮次重新编号为从 1 连续递增（DSH 0.3 的严格校验不允许轮次断号），`turn` 字段以及压缩摘要覆盖的范围、工具调用改写、开发者消息引用的请求头、标题引用的提问、图片卸载目标、上传水位等引用关系都会跟着重映射。如果选中的片段仍被压缩摘要、图片卸载或重试记录引用、无法安全重写，插件会在写盘前拒绝并说明原因，不会删坏记录。
 
   从第一轮开始裁会把整条对话清空，这种情况也会被拒绝（按钮禁用并提示改用右键菜单里的“删除对话”）—— 整条对话有它自己的删除动作。
 
@@ -34,7 +34,7 @@ DSH 的会话菜单里只有“归档”。归档只是把对话从侧边栏藏�
 
 ### 安装
 
-需要 DSH 桌面版 `0.2.2-rc.1` 及以上。
+支持 DSH 桌面版 `0.2.2-rc.1` 到 `0.3.x`：已在 `0.3.0-rc.5` 上实测（中段删除、截断、删除和产物清理），不包含 `0.4` 的预发布版。
 
 打开 **设置 → 插件 → Add plugin**，输入 `dsh-session-purger`，点 **Install**，再点 **Enable now** 就行，不需要装 Git。
 
@@ -53,7 +53,7 @@ DSH 的会话菜单里只有“归档”。归档只是把对话从侧边栏藏�
 
 ### 兼容性
 
-目前适配的是 JSONL 的 `session.v4` 存储格式，并用到了几个 DSH 内部接口，所以 DSH 大版本升级之后有可能失效。真遇到问题，欢迎开 issue。
+目前适配的是 JSONL 的 `session.v4` 存储格式，并用到了几个 DSH 内部接口，所以 DSH 大版本升级之后有可能失效。`engines.dsh` 会按已实测的版本收窄，避免把未验证的 DSH 版本当成可用；遇到问题欢迎开 issue。
 
 MIT 许可。
 
@@ -76,7 +76,7 @@ Your question's icon row (right beside **Copy**):
   - **Cut to the end**: pick a turn and it plus every later turn is removed, taking the conversation back to just before it.
   - **Remove a middle slice**: pick the first and the last turn of the block; the later turns move up to follow the earlier ones.
 
-  A slice edit rewrites the log in place: sequence numbers are made contiguous again and every seq-keyed reference is remapped (compaction shadow ranges, tool rewrites, developer-message header cites). If the chosen slice is already covered by a compaction summary and cannot be rewritten safely, the plugin refuses and says why instead of corrupting the log.
+  A slice edit rewrites the log in place: sequence numbers are made contiguous again, the surviving turns are renumbered densely from 1 (DSH 0.3's strict validation rejects a turn-number gap), and every `turn` field is updated along with compaction shadow ranges, tool rewrites, developer-message header cites, title message refs, image-offload targets, retry state, and upload watermarks. If the chosen slice is still cited by a compaction summary, an image-offload record, or a retry that depends on the removed header, the plugin refuses before writing and says why instead of corrupting the log.
 
   Cutting from the first turn would empty the conversation, so that edit is refused too — the confirm button stays disabled and points at **Delete conversation** in the context menu, which is the action meant for removing a whole conversation.
 
@@ -86,7 +86,7 @@ The edit shows up the moment it lands: if the conversation is open in the main p
 
 ### Install
 
-Requires DSH desktop `0.2.2-rc.1` or later.
+Supports DSH desktop `0.2.2-rc.1` through `0.3.x`; verified on `0.3.0-rc.5` (middle-slice removal, truncation, delete, and artifact cleanup). The `0.4` prereleases are not included.
 
 Open **Settings → Plugins → Add plugin**, enter `dsh-session-purger`, then click **Install** and **Enable now**. No Git needed.
 
@@ -105,6 +105,6 @@ Once deleted, it's gone — no undo and no trash bin. Make sure that's what you 
 
 ### Compatibility
 
-Built for the JSONL `session.v4` layout and a few internal DSH seams, so a major DSH update may break it. If that happens, please open an issue.
+Built for the JSONL `session.v4` layout and a few internal DSH seams, so a major DSH update may break it. `engines.dsh` is kept to tested lines instead of claiming unverified future versions; if you hit a problem, please open an issue.
 
 MIT.

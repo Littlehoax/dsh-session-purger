@@ -210,6 +210,7 @@ function shadowedSeqs(events) {
  */
 function validateChain(events) {
   const nodes = [];
+  let provider;
   for (let index = 0; index < events.length; index += 1) {
     const event = events[index];
     if (event === null || typeof event !== "object") {
@@ -220,6 +221,14 @@ function validateChain(events) {
     }
     const type = event.type;
     const op = event.surfaceOp;
+    if (type === "request/header") {
+      provider = event.data?.header?.config?.provider;
+    } else if (type === "llm/retry" && event.data?.provider !== provider) {
+      throw new RemoteFailure(
+        "session-delete/conflict",
+        "the selected slice removes the request header that a remaining retry record depends on",
+      );
+    }
     if (SURFACE_TYPES.has(type)) {
       if (op === undefined) {
         throw new RemoteFailure("session-delete/corrupt", `surface event "${type}" lost its surfaceOp`);
@@ -320,15 +329,26 @@ function validateChain(events) {
  * @throws RemoteFailure when a reference points into the removed slice.
  */
 function remapReferences(event, start, end, shift) {
-  const map = (seq) => {
+  const map = (seq, subject) => {
     if (!isCount(seq)) return seq;
     if (seq >= end) return seq - shift;
     if (seq >= start) {
       throw new RemoteFailure(
         "session-delete/conflict",
-        "this slice is covered by a summary or a tool rewrite and cannot be removed safely",
+        `this slice is still cited by an earlier ${subject} (sequence ${seq}) and cannot be removed safely`,
       );
     }
+    return seq;
+  };
+  /**
+   * A watermark ("everything through this sequence was processed") has no
+   * single event to follow when its target disappears: move it to the last
+   * retained event before the cut, or 0 when the cut begins the log.
+   */
+  const watermark = (seq) => {
+    if (!isCount(seq)) return seq;
+    if (seq >= end) return seq - shift;
+    if (seq >= start) return Math.max(0, start - 1);
     return seq;
   };
   let next = event;
@@ -336,28 +356,109 @@ function remapReferences(event, start, end, shift) {
     if (next === event) next = { ...event };
     return next;
   };
+  const patchData = (data) => {
+    mutate().data = data;
+  };
   if (Array.isArray(event.sourceEventSeqs)) {
-    mutate().sourceEventSeqs = event.sourceEventSeqs.map(map);
+    mutate().sourceEventSeqs = event.sourceEventSeqs.map((seq) => map(seq, "source event"));
   }
   const op = event.surfaceOp;
   if (op !== null && typeof op === "object" && op.op === "replace") {
-    mutate().surfaceOp = { op: "replace", startSeq: map(op.startSeq), endSeq: map(op.endSeq) };
+    mutate().surfaceOp = {
+      op: "replace",
+      startSeq: map(op.startSeq, "surface replacement"),
+      endSeq: map(op.endSeq, "surface replacement"),
+    };
   }
-  if (event.type === "developer/message" && event.data?.headerSeq !== undefined) {
-    mutate().data = { ...event.data, headerSeq: map(event.data.headerSeq) };
+  const data = event.data;
+  if (event.type === "developer/message" && data?.headerSeq !== undefined) {
+    patchData({ ...data, headerSeq: map(data.headerSeq, "request header") });
   }
   if (event.type === "compaction/prune" || event.type === "compaction/summary") {
-    const data = event.data;
     if (data?.shadowedRange !== undefined || Array.isArray(data?.shadowedSeqs)) {
       const patched = { ...data };
       if (data.shadowedRange !== undefined) {
-        patched.shadowedRange = { start: map(data.shadowedRange.start), end: map(data.shadowedRange.end) };
+        patched.shadowedRange = {
+          start: map(data.shadowedRange.start, "compaction range"),
+          end: map(data.shadowedRange.end, "compaction range"),
+        };
       }
-      if (Array.isArray(data.shadowedSeqs)) patched.shadowedSeqs = data.shadowedSeqs.map(map);
-      mutate().data = patched;
+      if (Array.isArray(data.shadowedSeqs)) {
+        patched.shadowedSeqs = data.shadowedSeqs.map((seq) => map(seq, "compaction range"));
+      }
+      patchData(patched);
     }
   }
+  if (event.type === "command/done" && typeof data?.sourceEventSeq === "number") {
+    const sourceSeq = data.sourceEventSeq;
+    if (sourceSeq >= start && sourceSeq < end) {
+      // The link is optional presentation metadata; keep the command record.
+      const { sourceEventSeq: _removed, ...rest } = data;
+      patchData(rest);
+    } else if (sourceSeq >= end) {
+      patchData({ ...data, sourceEventSeq: sourceSeq - shift });
+    }
+  }
+  if ((event.type === "session/title" || event.type === "session/title-llm-request")
+    && Array.isArray(data?.messageSeqs)) {
+    patchData({
+      ...data,
+      messageSeqs: data.messageSeqs.map((seq) => map(seq, "session title")),
+    });
+  }
+  if (event.type === "image/offload" && Array.isArray(data?.targets)) {
+    patchData({
+      ...data,
+      targets: data.targets.map((target) => target !== null && typeof target === "object"
+        ? { ...target, seq: map(target.seq, "image offload") }
+        : target),
+    });
+  }
+  if (event.type === "session-log-deepseek/delivery-accepted"
+    && typeof data?.throughSeq === "number") {
+    const throughSeq = watermark(data.throughSeq);
+    if (!isCount(throughSeq) || throughSeq >= event.seq - shift) {
+      throw new RemoteFailure(
+        "session-delete/conflict",
+        "this slice cannot be removed while an upload delivery marker still precedes only deleted events",
+      );
+    }
+    patchData({ ...data, throughSeq });
+  }
+  if (event.type === "user/message"
+    && data?.source?.kind === "action-cards"
+    && typeof data.source.through === "number") {
+    patchData({ ...data, source: { ...data.source, through: watermark(data.source.through) } });
+  }
   return next;
+}
+
+/**
+ * DSH's stored-log validator requires turn numbers to be dense and sequential
+ * from 1. Removing an interior block leaves a gap (`1, 18`); renumber the
+ * retained turns by their order and update every event that carries `turn`.
+ * Step numbers stay as they are because whole turns are removed and every
+ * surviving turn still opens at its original step 1.
+ * @param events - retained events with their original turn numbers.
+ * @returns the same events with dense turn numbers.
+ */
+function normalizeTurnNumbers(events) {
+  const turns = new Map();
+  let next = 1;
+  for (const event of events) {
+    if (event?.type === "turn/start" && isCount(event.data?.turn)) {
+      turns.set(event.data.turn, next);
+      next += 1;
+    }
+  }
+  if (turns.size === 0) return events;
+  return events.map((event) => {
+    if (event?.data === null || typeof event?.data !== "object") return event;
+    const turn = event.data.turn;
+    if (typeof turn !== "number" || !turns.has(turn)) return event;
+    const mapped = turns.get(turn);
+    return mapped === turn ? event : { ...event, data: { ...event.data, turn: mapped } };
+  });
 }
 
 /** Every content-addressed attachment identity referenced by a log. */
@@ -401,7 +502,7 @@ function buildEdited(events, selection, inheritedEventCount) {
     throw new RemoteFailure("session-delete/range", "Inherited history cannot be removed.");
   }
   if (selection.toTurn === undefined || selection.toTurn === null) {
-    const kept = events.slice(0, first.start);
+    const kept = normalizeTurnNumbers(events.slice(0, first.start));
     if (kept.length === 0 || turnSpans(kept).length === 0) {
       throw new RemoteFailure(
         "session-delete/range",
@@ -433,8 +534,9 @@ function buildEdited(events, selection, inheritedEventCount) {
       "Removing these turns would leave the conversation empty; delete the whole conversation instead.",
     );
   }
-  validateChain(kept);
-  return kept;
+  const renumbered = normalizeTurnNumbers(kept);
+  validateChain(renumbered);
+  return renumbered;
 }
 
 /**
@@ -513,11 +615,16 @@ class SessionDeleteService {
       for (let index = span.start; index < span.end; index += 1) {
         const event = read.events[index];
         if (shadowed.has(event.seq)) compacted = true;
-        if (event.type === "user/message" && prompt === "") prompt = clip(textOf(event.data?.message));
+        // A user/message event carries the UserMessage directly; the other
+        // message events wrap it in `data.message`.
+        if (event.type === "user/message" && prompt === "") {
+          prompt = clip(textOf(event.data?.message ?? event.data));
+        }
         if (event.type === "assistant/message") {
-          const text = textOf(event.data?.message);
+          const message = event.data?.message ?? event.data;
+          const text = textOf(message);
           if (text !== "") answer = clip(text);
-          if (typeof event.data?.message?.id === "string") messageId = event.data.message.id;
+          if (typeof message?.id === "string") messageId = message.id;
         }
       }
       return {

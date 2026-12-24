@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.3
+
+- **适配 DSH 0.3.x。** `engines.dsh` 从 `>=0.2.2-rc.1 <0.3.0` 放宽为 `>=0.2.2-rc.1 <0.4.0-0`：此前 0.3.0 正式版会被版本检查直接判为不兼容，0.3 的预发布版则只是碰巧绕过。现已在 `0.3.0-rc.5` 上验证；0.4 的开发版不在支持范围。
+- **修复「删除中间一段」在 0.3.x 上报错并回滚。** 删掉中间几轮后，原来的第 1 轮和第 18 轮会变成 `1, 18`，DSH 0.3 的 v4 日志解码器要求轮次从 1 连续递增，会以 `turn/start does not open the expected turn` 拒绝读取。现在删除后会把余下的轮次重新编号为 `1, 2`，并同步 `turn/start`、`turn/end`、`step/*`、消息、重试、工具调用、`workspace/changes`、`deliverables/presented` 等事件里的 `turn` 字段。
+- **修复片段选择器里自己的提问总是显示「（无提问）」。** DSH 0.3 的 `user/message` 事件把 `UserMessage` 直接放在 `data` 上（`role`/`content`/`source`），不再包一层 `data.message`；插件原来只读 `data.message`，导致每个轮次的预览都是空的。现在两种形状都能读，选中范围时能正常看到提问内容。
+- **补齐 DSH 0.3 引用重映射。** 中段删除后同时重映射：`session/title` 和 `session/title-llm-request` 的 `messageSeqs`、`image/offload.targets[].seq`、`command/done.sourceEventSeq`、`session-log-deepseek/delivery-accepted.throughSeq`（落到被删区间时收紧到上一保留事件），以及 `action-cards` 用户消息的来源水位。可选来源事件被删时去掉 `command/done.sourceEventSeq`，保留命令记录；无法安全修复的引用（压缩范围、卸载图片目标、重试依赖的请求头）会在写盘前报 `conflict`，不再写入后才失败回滚。
+- **测试。** 用真实 `JsonlSessionPersistence` 和 DSH 自带校验器回归：从 5 条真实会话日志（565–2692 个事件）枚举 668 个连续轮次切片，399 个可安全改写的结果全部通过 DSH v4 校验，其余都给出明确的 conflict 拒绝；其中 `delivery-accepted` 水位的 70 个用例和原先轮次断裂的 278 个用例均已修复。
+
 ## 0.4.2
 
 - **片段删除后立刻看到结果，不再需要刷新页面。** 改完日志的那一条对话如果正开在主面板里，插件会就地重建它的事件窗口（`sessions.binding(id).session.resync()`），侧栏行的标题、预览与「空对话」标记也会重新拉取（`refreshProjections` + 列表刷新）；面板不再被关掉，你看到的就是删掉之后剩下的一问一答。宿主那侧会先 detach 再重写日志，所以重新打开读到的一定是改写后的记录。
