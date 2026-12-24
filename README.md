@@ -34,7 +34,7 @@ DSH 的会话菜单里只有“归档”。归档只是把对话从侧边栏藏�
 
 ### 安装
 
-支持 DSH 桌面版 `0.2.2-rc.1` 到 `0.3.x`：已在 `0.3.0-rc.5` 上实测（中段删除、截断、删除和产物清理），不包含 `0.4` 的预发布版。
+支持 DSH 桌面版 `0.2.2-rc.1` 至 `0.4.0-alpha.1`：已在 `0.3.0-rc.5` 和 `0.4.0-alpha.1` 上实测核心日志操作（读取、截断、中段删除、删除）；`0.4.0` 正式版暂不在范围内。
 
 打开 **设置 → 插件 → Add plugin**，输入 `dsh-session-purger`，点 **Install**，再点 **Enable now** 就行，不需要装 Git。
 
@@ -86,7 +86,7 @@ The edit shows up the moment it lands: if the conversation is open in the main p
 
 ### Install
 
-Supports DSH desktop `0.2.2-rc.1` through `0.3.x`; verified on `0.3.0-rc.5` (middle-slice removal, truncation, delete, and artifact cleanup). The `0.4` prereleases are not included.
+Supports DSH desktop `0.2.2-rc.1` through `0.4.0-alpha.1`; core log operations were verified on `0.3.0-rc.5` and `0.4.0-alpha.1` (read, truncate, middle-slice removal, delete). The `0.4.0` final release is not covered yet.
 
 Open **Settings → Plugins → Add plugin**, enter `dsh-session-purger`, then click **Install** and **Enable now**. No Git needed.
 

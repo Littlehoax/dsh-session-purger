@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4
+
+- **适配 DSH 0.4.0-alpha.1。** 0.4.3 的 `engines.dsh` 上界写成 `<0.4.0-0`，按 SemVer 排序 `0.4.0-alpha.1` 大于占位预发布 `0.4.0-0`，所以它被特意排除在外；在 DSH 0.4.0-alpha.1 上会直接报 `incompatible-version`。现在范围改为 `>=0.2.2-rc.1 <0.4.0`（DSH 以 `includePrerelease: true` 匹配），纳入 0.4 的预发布版，仍不含 0.4.0 正式版。
+- **验证 DSH 0.4.0-alpha.1 兼容性。** 用该版本的 `JsonlSessionPersistence`、`dsh-session-store` 校验器与 `dsh-session-format-v3-to-v4` 解码器运行同一套真实日志回归：截断、中段删除（含 2692 事件的 `delivery-accepted` 水位样例）、删除和冲突拒绝都通过；668 个切片中 399 个可改写、269 个按设计拒绝。也核对了宿主/客户端仍使用的接口：`sessions.store` 条目、`resync`、`mainReference`/`clearMain`、上下文菜单与会话提问行 DOM 标记。
+- 其余代码沿用 0.4.3（包含中段删除的轮次重编号、引用重映射和提问预览修复）。
+
 ## 0.4.3
 
 - **适配 DSH 0.3.x。** `engines.dsh` 从 `>=0.2.2-rc.1 <0.3.0` 放宽为 `>=0.2.2-rc.1 <0.4.0-0`：此前 0.3.0 正式版会被版本检查直接判为不兼容，0.3 的预发布版则只是碰巧绕过。现已在 `0.3.0-rc.5` 上验证；0.4 的开发版不在支持范围。
